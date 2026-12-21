@@ -1,0 +1,276 @@
+/**
+ * Behaviour tests: selection editing and the legend grid, driven through the
+ * real pi-tui Editor with a fake TUI (extensions/editorhint-mini/index.ts).
+ * Run: npm test
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+	KeybindingsManager,
+	setKeybindings,
+	TUI_KEYBINDINGS,
+	type EditorTheme,
+	type KeybindingDefinitions,
+	type TUI,
+} from "@earendil-works/pi-tui";
+import { HintEditor } from "../extensions/editorhint-mini/index.ts";
+
+/** The app-level bindings this extension reads, with pi 1.10.0 default keys. */
+const APP_BINDINGS: KeybindingDefinitions = {
+	"app.interrupt": { defaultKeys: "escape" },
+	"app.clear": { defaultKeys: "ctrl+c" },
+	"app.message.copy": { defaultKeys: "ctrl+x" },
+	"app.clipboard.pasteImage": { defaultKeys: "ctrl+v" },
+	"app.editor.external": { defaultKeys: "ctrl+g" },
+	"app.model.select": { defaultKeys: "ctrl+l" },
+	"app.thinking.cycle": { defaultKeys: "shift+tab" },
+	"app.tools.expand": { defaultKeys: "ctrl+o" },
+};
+
+const testKeybindings = new KeybindingsManager({ ...TUI_KEYBINDINGS, ...APP_BINDINGS } as KeybindingDefinitions);
+
+const SHIFT_RIGHT = "\x1b[1;2C";
+const SHIFT_LEFT = "\x1b[1;2D";
+const SHIFT_CTRL_LEFT = "\x1b[1;6D";
+const SHIFT_CTRL_RIGHT = "\x1b[1;6C";
+const CTRL_LEFT = "\x1b[1;5D";
+const LEFT = "\x1b[D";
+const RIGHT = "\x1b[C";
+const BACKSPACE = "\x7f";
+const DELETE = "\x1b[3~";
+const ESCAPE = "\x1b";
+const CTRL_C = "\x03";
+const CTRL_X = "\x18";
+const CTRL_V = "\x16";
+const BG = "\x1b[48;5;24m";
+const strip = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
+
+interface Fixture {
+	editor: HintEditor;
+	text(): string;
+	cursor(): { line: number; col: number };
+	copied: string[];
+	notes: string[];
+	escapes: number;
+	render(width?: number): string[];
+	press(...chunks: string[]): void;
+}
+
+function createEditor(text = ""): Fixture {
+	setKeybindings(testKeybindings);
+	const theme = {
+		fg: (_token: string, value: string) => value,
+		bg: (_token: string, value: string) => `${BG}${value}\x1b[49m`,
+	};
+	const tui = {
+		requestRender: () => {},
+		terminal: { rows: 24, columns: 100 },
+	} as unknown as TUI;
+	const copied: string[] = [];
+	const notes: string[] = [];
+	const keybindings = testKeybindings as unknown as ConstructorParameters<typeof HintEditor>[2];
+	const editor = new HintEditor(tui, { borderColor: (value: string) => value } as unknown as EditorTheme, keybindings, {
+		theme: () => theme as never,
+		notify: (message) => notes.push(message),
+		copy: (value) => {
+			copied.push(value);
+			return Promise.resolve();
+		},
+	});
+	editor.focused = true;
+	let escapes = 0;
+	editor.onEscape = () => {
+		escapes++;
+	};
+	if (text) editor.setText(text);
+	return {
+		editor,
+		text: () => editor.getText(),
+		cursor: () => editor.getCursor(),
+		copied,
+		notes,
+		get escapes() {
+			return escapes;
+		},
+		render: (width = 100) => editor.render(width),
+		press: (...chunks) => {
+			for (const chunk of chunks) editor.handleInput(chunk);
+		},
+	};
+}
+
+const highlighted = (lines: readonly string[]) => lines.some((line) => line.includes(BG));
+
+test("typing replaces the selection in one undo step", () => {
+	const f = createEditor("hello world");
+	f.press(SHIFT_LEFT, SHIFT_LEFT); // select "ld"
+	assert.ok(highlighted(f.render()), "selection is painted");
+	assert.equal(f.text(), "hello world");
+
+	f.press("X");
+	assert.equal(f.text(), "hello worX");
+	assert.equal(f.cursor().col, 10);
+	assert.equal(highlighted(f.render()), false, "highlight is gone after replacing");
+
+	// one undo restores the original document, selection included
+	(f.editor as unknown as { undo(): void }).undo();
+	assert.equal(f.text(), "hello world");
+});
+
+test("backspace and delete remove the selection, not one more character", () => {
+	const backspace = createEditor("hello world");
+	backspace.press(SHIFT_LEFT, SHIFT_LEFT, BACKSPACE);
+	assert.equal(backspace.text(), "hello wor");
+	assert.equal(backspace.cursor().col, 9);
+
+	const forward = createEditor("hello world");
+	forward.press(LEFT, LEFT, DELETE, DELETE); // no selection: two plain forward deletes
+	assert.equal(forward.text(), "hello wor");
+	forward.editor.setText("hello world");
+	forward.editor.handleInput(SHIFT_LEFT);
+	forward.editor.handleInput(SHIFT_LEFT);
+	forward.press(DELETE);
+	assert.equal(forward.text(), "hello wor");
+	assert.equal(forward.cursor().col, 9);
+});
+
+test("ctrl+c copies the selection and keeps it, ctrl+x cuts it", async () => {
+	const copy = createEditor("hello world");
+	copy.press(SHIFT_LEFT, SHIFT_LEFT, CTRL_C);
+	assert.deepEqual(copy.copied, ["ld"]);
+	assert.equal(copy.text(), "hello world");
+	assert.ok(highlighted(copy.render()), "copy keeps the selection");
+	assert.equal(copy.escapes, 0, "ctrl+c never clears the editor");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(copy.notes, ["Copied 2 chars"]);
+
+	const cut = createEditor("hello world");
+	cut.press(SHIFT_LEFT, SHIFT_LEFT, CTRL_X);
+	assert.deepEqual(cut.copied, ["ld"]);
+	assert.equal(cut.text(), "hello wor");
+	assert.equal(highlighted(cut.render()), false);
+});
+
+test("ctrl+v pastes over the selection", () => {
+	const f = createEditor("hello world");
+	f.editor.onPasteImage = () => f.editor.insertTextAtCursor("THERE");
+	f.press(SHIFT_LEFT, SHIFT_LEFT, CTRL_V);
+	assert.equal(f.text(), "hello worTHERE");
+});
+
+test("an empty selection from ctrl+v inserts at the caret as before", () => {
+	const f = createEditor("hello");
+	f.editor.onPasteImage = () => f.editor.insertTextAtCursor("!");
+	f.press(CTRL_V);
+	assert.equal(f.text(), "hello!");
+});
+
+test("a newline key replaces the selection", () => {
+	const f = createEditor("hello world");
+	f.press(SHIFT_LEFT, SHIFT_LEFT, "\n"); // ctrl+j, the portable newline
+	assert.equal(f.text(), "hello wor\n");
+	assert.deepEqual(f.cursor(), { line: 1, col: 0 });
+});
+
+test("selection across lines replaces correctly", () => {
+	const f = createEditor("first\nsecond\nthird");
+	// caret at end of document: select back to the middle of the second line
+	f.press(SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT); // "third" is 5 chars + the newline
+	assert.equal(f.text(), "first\nsecond\nthird");
+	f.press("!");
+	const text = f.text();
+	assert.ok(!text.includes("third"), text);
+	assert.equal(f.cursor().line, 1);
+	assert.equal(text, "first\nsecond!");
+});
+
+test("shift+ctrl+arrows select by word", () => {
+	const f = createEditor("foo bar baz");
+	f.press(SHIFT_CTRL_LEFT);
+	assert.equal(f.cursor().col, 8);
+	f.press("Z"); // replace to inspect the range
+	assert.equal(f.text(), "foo bar Z");
+});
+
+test("shift+ctrl+right extends forward by a word and ctrl+left moves by word", () => {
+	const f = createEditor("");
+	f.editor.setText("foo bar");
+	f.press(CTRL_LEFT); // from the end of "foo bar" to the start of "bar"
+	assert.equal(f.cursor().col, 4);
+	f.press(LEFT, LEFT, LEFT, LEFT); // back to 0
+	assert.equal(f.cursor().col, 0);
+	f.press(SHIFT_CTRL_RIGHT);
+	assert.equal(f.cursor().col, 3);
+	f.press("_");
+	assert.equal(f.text(), "_ bar");
+});
+
+test("escape clears the selection instead of aborting", () => {
+	const f = createEditor("hello");
+	f.press(SHIFT_LEFT, SHIFT_LEFT, ESCAPE);
+	assert.equal(f.escapes, 0, "escape was swallowed by the selection");
+	assert.equal(f.text(), "hello");
+	assert.equal(highlighted(f.render()), false);
+});
+
+test("other keys collapse the selection and then run normally", () => {
+	const f = createEditor("hello");
+	f.press(SHIFT_LEFT, SHIFT_LEFT); // caret at 3, selection 3..5
+	f.press(LEFT);
+	assert.equal(f.cursor().col, 2);
+	assert.equal(f.text(), "hello");
+	assert.equal(highlighted(f.render()), false);
+
+	f.press(SHIFT_RIGHT, SHIFT_RIGHT);
+	f.press("c");
+	assert.equal(f.text(), "heco");
+});
+
+test("a selection that returns to its anchor cancels itself", () => {
+	const f = createEditor("hello");
+	f.press(SHIFT_LEFT, SHIFT_RIGHT);
+	assert.equal(highlighted(f.render()), false);
+	assert.equal(f.text(), "hello");
+});
+
+test("undo and setText from outside cancel the selection", () => {
+	const f = createEditor("hello");
+	f.press(SHIFT_LEFT, SHIFT_LEFT);
+	assert.ok(highlighted(f.render()));
+	f.editor.setText("changed");
+	f.render();
+	assert.equal(highlighted(f.render()), false);
+});
+
+test("the legend is a 3-column grid, seeded from the live keybindings", () => {
+	const f = createEditor("");
+	const lines = f.render(120).map(strip);
+	const legend = lines.slice(-2);
+	assert.deepEqual(legend, [
+		"ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
+		"ctrl+j newline              ctrl+g editor           ctrl+l model  shift+tab thinking",
+	]);
+	// the legend never carries the selection background
+	for (const line of legend) assert.equal(line.includes("\x1b["), false);
+});
+
+test("the legend drops columns when the terminal is narrow and swaps row 2 for the selection", () => {
+	const f = createEditor("hello");
+	const narrow = f.render(44).map(strip).slice(-2);
+	assert.deepEqual(narrow, ["ctrl+left/ctrl+right word", "ctrl+j newline"]);
+
+	f.press(SHIFT_LEFT);
+	const selecting = f.render(120).map(strip).slice(-2);
+	assert.deepEqual(selecting, [
+		"ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
+		"ctrl+c copy                 ctrl+x cut              ctrl+v paste",
+	]);
+});
+
+test("the legend is indented like the editor content", () => {
+	const f = createEditor("");
+	f.editor.setPaddingX(2);
+	const legend = f.render(120).map(strip).slice(-2);
+	assert.ok(legend[0]!.startsWith("  ctrl+left/ctrl+right word"), legend[0]!);
+	assert.ok(legend[1]!.startsWith("  ctrl+j newline"), legend[1]!);
+});

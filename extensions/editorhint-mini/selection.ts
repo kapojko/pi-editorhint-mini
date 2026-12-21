@@ -62,6 +62,39 @@ export function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
 	return a.text === b.text && a.cursor.line === b.cursor.line && a.cursor.col === b.cursor.col;
 }
 
+/** The text the range covers, lines joined with a newline. */
+export function rangeText(lines: readonly string[], range: Range): string {
+	if (rangeIsEmpty(range)) return "";
+	const startLine = lines[range.start.line] ?? "";
+	if (range.start.line === range.end.line) return startLine.slice(range.start.col, range.end.col);
+	const parts: string[] = [startLine.slice(range.start.col)];
+	for (let line = range.start.line + 1; line < range.end.line; line++) parts.push(lines[line] ?? "");
+	parts.push((lines[range.end.line] ?? "").slice(0, range.end.col));
+	return parts.join("\n");
+}
+
+export interface Deletion {
+	lines: string[];
+	/** Where the caret belongs after the range is gone: the start of the range. */
+	cursor: Pos;
+}
+
+/** Removes the range from a copy of the lines; the input array is never mutated. */
+export function deleteRangeFromLines(lines: readonly string[], range: Range): Deletion {
+	const cursor: Pos = { line: range.start.line, col: range.start.col };
+	if (rangeIsEmpty(range)) return { lines: [...lines], cursor };
+	if (range.start.line === range.end.line) {
+		const line = lines[range.start.line] ?? "";
+		const next = [...lines];
+		next[range.start.line] = line.slice(0, range.start.col) + line.slice(range.end.col);
+		return { lines: next, cursor };
+	}
+	const head = (lines[range.start.line] ?? "").slice(0, range.start.col);
+	const tail = (lines[range.end.line] ?? "").slice(range.end.col);
+	const next = [...lines.slice(0, range.start.line), head + tail, ...lines.slice(range.end.line + 1)];
+	return { lines: next, cursor };
+}
+
 /** Code points the range covers; every line break counts as one. */
 export function rangeCharCount(lines: readonly string[], range: Range): number {
 	if (rangeIsEmpty(range)) return 0;

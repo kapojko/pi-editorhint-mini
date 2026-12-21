@@ -6,10 +6,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
 	cursorCell,
+	deleteRangeFromLines,
 	highlightSpans,
 	normalizeRange,
 	rangeCharCount,
 	rangeIsEmpty,
+	rangeText,
 	sameSnapshot,
 	type VisualLine,
 } from "../extensions/editorhint-mini/selection.ts";
@@ -169,6 +171,49 @@ test("highlightSpans: wide characters are measured in columns", () => {
 	});
 	// "日本" is four columns wide
 	assert.deepEqual(spans, [{ row: 0, col: 0, length: 4 }]);
+});
+
+test("rangeText: the text a range covers, lines joined with newlines", () => {
+	assert.equal(rangeText(["hello world"], { start: pos(0, 0), end: pos(0, 5) }), "hello");
+	assert.equal(rangeText(["hello world"], { start: pos(0, 2), end: pos(0, 2) }), "");
+	assert.equal(rangeText(["hello", "world"], { start: pos(0, 1), end: pos(1, 2) }), "ello\nwo");
+	assert.equal(rangeText(["aa", "", "cc"], { start: pos(0, 1), end: pos(2, 1) }), "a\n\nc");
+});
+
+test("deleteRangeFromLines: same line, caret lands at the range start", () => {
+	const lines = ["hello world"];
+	assert.deepEqual(deleteRangeFromLines(lines, { start: pos(0, 0), end: pos(0, 6) }), {
+		lines: ["world"],
+		cursor: pos(0, 0),
+	});
+	assert.deepEqual(deleteRangeFromLines(lines, { start: pos(0, 2), end: pos(0, 6) }), {
+		lines: ["heworld"],
+		cursor: pos(0, 2),
+	});
+	// the input is never mutated
+	assert.deepEqual(lines, ["hello world"]);
+});
+
+test("deleteRangeFromLines: across lines the remainder is joined", () => {
+	assert.deepEqual(deleteRangeFromLines(["hello", "world"], { start: pos(0, 1), end: pos(1, 2) }), {
+		lines: ["hrld"],
+		cursor: pos(0, 1),
+	});
+	assert.deepEqual(deleteRangeFromLines(["aa", "", "cc"], { start: pos(0, 1), end: pos(2, 1) }), {
+		lines: ["ac"],
+		cursor: pos(0, 1),
+	});
+	assert.deepEqual(deleteRangeFromLines(["aa", "bb", "cc"], { start: pos(0, 0), end: pos(1, 2) }), {
+		lines: ["", "cc"],
+		cursor: pos(0, 0),
+	});
+});
+
+test("deleteRangeFromLines: an empty range leaves the text alone", () => {
+	assert.deepEqual(deleteRangeFromLines(["abc"], { start: pos(0, 1), end: pos(0, 1) }), {
+		lines: ["abc"],
+		cursor: pos(0, 1),
+	});
 });
 
 test("highlightSpans: empty selection paints nothing", () => {
