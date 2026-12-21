@@ -29,8 +29,12 @@ Row 1 holds the editing keys (word, del word, del line); row 2 holds the app act
 (newline, editor, and model + thinking together in the last cell). The legend is a grid:
 every column is as wide as its widest cell across both rows, so labels and keys line up
 vertically. Keys are painted with `dim` and labels with `muted`, the same pair pi's own
-`keyHint()` uses; the rows are indented by the editor's `paddingX` so they sit under the
-prompt text.
+`keyHint()` uses.
+
+The rows are indented by **one column at least**, and by the editor's `paddingX` (pi's
+`editorPaddingX` setting, 0 by default) when that is larger, so the legend never touches the
+`────` border and still follows the prompt text when that setting is raised. The grid is
+left-aligned and only as wide as its cells need; it is never stretched or centered.
 
 Keys come from your own `keybindings.json` through the editor's `KeybindingsManager`, so a
 remapped action shows its new key. For actions with several configured keys the legend

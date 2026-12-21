@@ -9,6 +9,7 @@ import {
 	KeybindingsManager,
 	setKeybindings,
 	TUI_KEYBINDINGS,
+	visibleWidth,
 	type EditorTheme,
 	type KeybindingDefinitions,
 	type TUI,
@@ -247,8 +248,8 @@ test("the legend is a 3-column grid, seeded from the live keybindings", () => {
 	const lines = f.render(120).map(strip);
 	const legend = lines.slice(-2);
 	assert.deepEqual(legend, [
-		"ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
-		"ctrl+j newline              ctrl+g editor           ctrl+l model  shift+tab thinking",
+		" ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
+		" ctrl+j newline              ctrl+g editor           ctrl+l model  shift+tab thinking",
 	]);
 	// the legend never carries the selection background
 	for (const line of legend) assert.equal(line.includes("\x1b["), false);
@@ -257,20 +258,23 @@ test("the legend is a 3-column grid, seeded from the live keybindings", () => {
 test("the legend drops columns when the terminal is narrow and swaps row 2 for the selection", () => {
 	const f = createEditor("hello");
 	const narrow = f.render(44).map(strip).slice(-2);
-	assert.deepEqual(narrow, ["ctrl+left/ctrl+right word", "ctrl+j newline"]);
+	assert.deepEqual(narrow, [" ctrl+left/ctrl+right word", " ctrl+j newline"]);
 
 	f.press(SHIFT_LEFT);
 	const selecting = f.render(120).map(strip).slice(-2);
 	assert.deepEqual(selecting, [
-		"ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
-		"ctrl+c copy                 ctrl+x cut              ctrl+v paste",
+		" ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
+		" ctrl+c copy                 ctrl+x cut              ctrl+v paste",
 	]);
 });
 
-test("the legend is indented like the editor content", () => {
+test("the legend is indented by at least one column and follows the editor padding", () => {
 	const f = createEditor("");
+	assert.ok(f.render(120).map(strip).slice(-2)[0]!.startsWith(" ctrl+left"), "one column by default");
 	f.editor.setPaddingX(2);
 	const legend = f.render(120).map(strip).slice(-2);
 	assert.ok(legend[0]!.startsWith("  ctrl+left/ctrl+right word"), legend[0]!);
 	assert.ok(legend[1]!.startsWith("  ctrl+j newline"), legend[1]!);
+	// even a one-column terminal stays within its width
+	assert.ok(f.render(1).slice(-2).every((line) => visibleWidth(line) <= 1));
 });

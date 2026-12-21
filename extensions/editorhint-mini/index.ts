@@ -437,17 +437,20 @@ export class HintEditor extends CustomEditor {
 	// ── Legend ────────────────────────────────────────────────────────────
 
 	private legendRows(width: number, style: LegendStyle): string[] {
+		// At least one column so the legend never touches the border, and as much as
+		// the editor's own padding when that is set (editorPaddingX in settings).
 		const paddingX = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
+		const indentWidth = width > 1 ? Math.max(1, paddingX) : 0;
 		const mode = this.anchor !== null ? "sel" : this.isShowingAutocomplete() ? "auto" : "idle";
-		const key = `${width}|${mode}`;
+		const key = `${width}|${indentWidth}|${mode}`;
 		if (this.legendCache?.key === key) return this.legendCache.lines;
 		const second = mode === "sel" ? ROW_SELECTION : mode === "auto" ? ROW_AUTOCOMPLETE : ROW_ACTIONS;
 		const grid = renderLegendGrid(
 			[ROW_EDITING, second].map((cells) => resolveRow(cells, this.keys)),
-			Math.max(0, width - paddingX * 2),
+			Math.max(0, width - indentWidth * 2),
 			style,
 		);
-		const indent = " ".repeat(paddingX);
+		const indent = " ".repeat(indentWidth);
 		const lines = grid.map((line) => (line ? `${indent}${line}` : ""));
 		this.legendCache = { key, lines };
 		return lines;
