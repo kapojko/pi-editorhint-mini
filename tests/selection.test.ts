@@ -1,0 +1,183 @@
+/**
+ * Tests for selection geometry (extensions/editorhint-mini/selection.ts).
+ * Run: npm test
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+	cursorCell,
+	highlightSpans,
+	normalizeRange,
+	rangeCharCount,
+	rangeIsEmpty,
+	sameSnapshot,
+	type VisualLine,
+} from "../extensions/editorhint-mini/selection.ts";
+
+const pos = (line: number, col: number) => ({ line, col });
+
+test("normalizeRange: document order regardless of direction", () => {
+	assert.deepEqual(normalizeRange(pos(0, 2), pos(0, 6)), { start: pos(0, 2), end: pos(0, 6) });
+	assert.deepEqual(normalizeRange(pos(0, 6), pos(0, 2)), { start: pos(0, 2), end: pos(0, 6) });
+	assert.deepEqual(normalizeRange(pos(2, 1), pos(0, 4)), { start: pos(0, 4), end: pos(2, 1) });
+	assert.deepEqual(normalizeRange(pos(1, 1), pos(1, 1)), { start: pos(1, 1), end: pos(1, 1) });
+});
+
+test("rangeIsEmpty", () => {
+	assert.equal(rangeIsEmpty({ start: pos(0, 1), end: pos(0, 1) }), true);
+	assert.equal(rangeIsEmpty({ start: pos(0, 1), end: pos(0, 2) }), false);
+	assert.equal(rangeIsEmpty({ start: pos(0, 1), end: pos(1, 0) }), false);
+});
+
+test("rangeCharCount: single line, multi line, empty", () => {
+	assert.equal(rangeCharCount(["hello"], { start: pos(0, 0), end: pos(0, 5) }), 5);
+	assert.equal(rangeCharCount(["hello"], { start: pos(0, 2), end: pos(0, 2) }), 0);
+	// "ello" + newline + "wo" = 7 code points
+	assert.equal(rangeCharCount(["hello", "world"], { start: pos(0, 1), end: pos(1, 2) }), 7);
+	// whole document of two lines: 5 + 1 + 5
+	assert.equal(rangeCharCount(["hello", "world"], { start: pos(0, 0), end: pos(1, 5) }), 11);
+	// empty middle line still counts its newline
+	assert.equal(rangeCharCount(["ab", "", "cd"], { start: pos(0, 1), end: pos(2, 1) }), 4);
+	assert.equal(rangeCharCount(["he🙂llo"], { start: pos(0, 0), end: pos(0, 7) }), 6);
+});
+
+test("sameSnapshot: text and caret must both match", () => {
+	const snapshot = { text: "abc", cursor: pos(0, 1) };
+	assert.equal(sameSnapshot(snapshot, { text: "abc", cursor: pos(0, 1) }), true);
+	assert.equal(sameSnapshot(snapshot, { text: "abcd", cursor: pos(0, 1) }), false);
+	assert.equal(sameSnapshot(snapshot, { text: "abc", cursor: pos(0, 2) }), false);
+});
+
+test("cursorCell: caret inside a row", () => {
+	const visual: VisualLine[] = [{ logicalLine: 0, startCol: 0, length: 5 }];
+	assert.deepEqual(cursorCell(["hello"], visual, pos(0, 2)), { visualRow: 0, col: 2, length: 1 });
+});
+
+test("cursorCell: caret at the end of a wrapped segment belongs to the last segment", () => {
+	const visual: VisualLine[] = [
+		{ logicalLine: 0, startCol: 0, length: 4 },
+		{ logicalLine: 0, startCol: 4, length: 4 },
+	];
+	assert.deepEqual(cursorCell(["abcdefgh"], visual, pos(0, 4)), { visualRow: 1, col: 0, length: 1 });
+	// end of the logical line, measured in columns
+	assert.deepEqual(cursorCell(["abcdefgh"], visual, pos(0, 8)), { visualRow: 1, col: 4, length: 1 });
+});
+
+test("cursorCell: a wide character occupies two columns", () => {
+	const visual: VisualLine[] = [{ logicalLine: 0, startCol: 0, length: 3 }];
+	assert.deepEqual(cursorCell(["日本a"], visual, pos(0, 1)), { visualRow: 0, col: 2, length: 2 });
+});
+
+test("highlightSpans: forward selection on one row", () => {
+	const spans = highlightSpans({
+		lines: ["hello world"],
+		range: { start: pos(0, 0), end: pos(0, 5) },
+		visualLines: [{ logicalLine: 0, startCol: 0, length: 11 }],
+		scrollOffset: 0,
+		visibleCount: 1,
+	});
+	assert.deepEqual(spans, [{ row: 0, col: 0, length: 5 }]);
+});
+
+test("highlightSpans: the caret cell is carved out of the span", () => {
+	// Backward selection: the caret sits on the first selected character.
+	const spans = highlightSpans({
+		lines: ["hello world"],
+		range: { start: pos(0, 0), end: pos(0, 5) },
+		visualLines: [{ logicalLine: 0, startCol: 0, length: 11 }],
+		scrollOffset: 0,
+		visibleCount: 1,
+		cursor: { visualRow: 0, col: 0, length: 1 },
+	});
+	assert.deepEqual(spans, [{ row: 0, col: 1, length: 4 }]);
+
+	// Caret in the middle of the span splits it in two.
+	const middle = highlightSpans({
+		lines: ["hello world"],
+		range: { start: pos(0, 0), end: pos(0, 5) },
+		visualLines: [{ logicalLine: 0, startCol: 0, length: 11 }],
+		scrollOffset: 0,
+		visibleCount: 1,
+		cursor: { visualRow: 0, col: 2, length: 1 },
+	});
+	assert.deepEqual(middle, [
+		{ row: 0, col: 0, length: 2 },
+		{ row: 0, col: 3, length: 2 },
+	]);
+});
+
+test("highlightSpans: selection across lines", () => {
+	const spans = highlightSpans({
+		lines: ["abc", "def"],
+		range: { start: pos(0, 1), end: pos(1, 2) },
+		visualLines: [
+			{ logicalLine: 0, startCol: 0, length: 3 },
+			{ logicalLine: 1, startCol: 0, length: 3 },
+		],
+		scrollOffset: 0,
+		visibleCount: 2,
+	});
+	assert.deepEqual(spans, [
+		{ row: 0, col: 1, length: 2 },
+		{ row: 1, col: 0, length: 2 },
+	]);
+});
+
+test("highlightSpans: selection on a wrapped line", () => {
+	const visualLines: VisualLine[] = [
+		{ logicalLine: 0, startCol: 0, length: 4 },
+		{ logicalLine: 0, startCol: 4, length: 4 },
+		{ logicalLine: 0, startCol: 8, length: 2 },
+	];
+	const spans = highlightSpans({
+		lines: ["abcdefghij"],
+		range: { start: pos(0, 2), end: pos(0, 9) },
+		visualLines,
+		scrollOffset: 0,
+		visibleCount: 3,
+	});
+	assert.deepEqual(spans, [
+		{ row: 0, col: 2, length: 2 },
+		{ row: 1, col: 0, length: 4 },
+		{ row: 2, col: 0, length: 1 },
+	]);
+});
+
+test("highlightSpans: scrollOffset shifts rows and off-screen spans are dropped", () => {
+	const visualLines: VisualLine[] = [
+		{ logicalLine: 0, startCol: 0, length: 4 },
+		{ logicalLine: 0, startCol: 4, length: 4 },
+		{ logicalLine: 0, startCol: 8, length: 2 },
+	];
+	const spans = highlightSpans({
+		lines: ["abcdefghij"],
+		range: { start: pos(0, 2), end: pos(0, 9) },
+		visualLines,
+		scrollOffset: 1,
+		visibleCount: 1,
+	});
+	assert.deepEqual(spans, [{ row: 0, col: 0, length: 4 }]);
+});
+
+test("highlightSpans: wide characters are measured in columns", () => {
+	const spans = highlightSpans({
+		lines: ["日本語abc"],
+		range: { start: pos(0, 0), end: pos(0, 2) },
+		visualLines: [{ logicalLine: 0, startCol: 0, length: 6 }],
+		scrollOffset: 0,
+		visibleCount: 1,
+	});
+	// "日本" is four columns wide
+	assert.deepEqual(spans, [{ row: 0, col: 0, length: 4 }]);
+});
+
+test("highlightSpans: empty selection paints nothing", () => {
+	const spans = highlightSpans({
+		lines: ["hello"],
+		range: { start: pos(0, 2), end: pos(0, 2) },
+		visualLines: [{ logicalLine: 0, startCol: 0, length: 5 }],
+		scrollOffset: 0,
+		visibleCount: 1,
+	});
+	assert.deepEqual(spans, []);
+});
