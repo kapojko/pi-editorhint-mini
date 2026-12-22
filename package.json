@@ -1,8 +1,10 @@
 {
 	"name": "pi-editorhint-mini",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "Pi extension: nano-style key legend under the editor and shift+arrow text selection",
-	"keywords": ["pi-package"],
+	"keywords": [
+		"pi-package"
+	],
 	"license": "MIT",
 	"repository": {
 		"type": "git",

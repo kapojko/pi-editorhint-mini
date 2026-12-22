@@ -227,7 +227,10 @@ export class HintEditor extends CustomEditor {
 	private legendCache: { key: string; lines: string[] } | null = null;
 
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, hooks: EditorHooks) {
-		super(tui, theme, keybindings);
+		// pi's default editor embeds the working/compaction indicator in the top
+		// border. A custom editor only gets it when it opts in; otherwise pi puts
+		// the Loader in a status container above the editor, adding a blank row.
+		super(tui, theme, keybindings, { embedWorkingStatus: true });
 		this.keys = keybindings;
 		this.hooks = hooks;
 	}
