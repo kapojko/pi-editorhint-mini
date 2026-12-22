@@ -28,15 +28,18 @@ import {
 	copyToClipboard,
 	type ExtensionAPI,
 	type ExtensionContext,
+	getMarkdownTheme,
 	type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { decodePrintableKey, matchesKey, sliceByColumn, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
+import { decodePrintableKey, Markdown, matchesKey, sliceByColumn, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 import { ctrlArrow, plainArrow, preferredKey, selectionKey, type SelectionKey } from "./keys.ts";
 import { renderLegendResponsive, type Hint, type LegendRow, type LegendStyle } from "./legend.ts";
 import {
 	cursorCell,
+	deleteLinesFromLines,
 	deleteRangeFromLines,
 	highlightSpans,
+	lineRangeForDeletion,
 	normalizeRange,
 	rangeCharCount,
 	rangeIsEmpty,
@@ -165,6 +168,47 @@ function resolveRow(cells: readonly CellSpec[], keybindings: KeybindingsManager)
 	return cells.map((specs) => resolveHints(specs, keybindings));
 }
 
+/**
+ * The markdown card /editorhint renders. Keys that belong to pi are resolved
+ * through the live keybindings (the same preferred key the legend shows); the
+ * extension's own selection and delete-line keys are literals.
+ */
+function buildEditorHintMarkdown(keybindings: KeybindingsManager | null): string {
+	const key = (id: KeybindingId): string =>
+		keybindings ? (preferredKey(keybindings.getKeys(id)) ?? "—") : "—";
+	const keyCells = (...ids: KeybindingId[]): string => ids.map((id) => `\`${key(id)}\``).join(" ");
+	const section = (title: string, rows: readonly (readonly [string, string])[]): string =>
+		[
+			`### ${title}`,
+			"",
+			"| Keys | Action |",
+			"| --- | --- |",
+			...rows.map(([cell, action]) => `| ${cell} | ${action} |`),
+		].join("\n");
+
+	return [
+		section("Editor keys", [
+			[keyCells("tui.editor.cursorWordLeft", "tui.editor.cursorWordRight"), "move by word"],
+			[keyCells("tui.editor.deleteWordBackward", "tui.editor.deleteWordForward"), "delete word"],
+			[keyCells("tui.editor.deleteToLineStart", "tui.editor.deleteToLineEnd"), "delete to line start / end"],
+			[keyCells("tui.input.newLine"), "newline"],
+			[keyCells("app.editor.external"), "external editor"],
+			[keyCells("app.model.select"), "model"],
+			[keyCells("app.thinking.cycle"), "thinking"],
+		]),
+		section("Selection", [
+			["`shift+arrows`", "select"],
+			["`shift+ctrl+arrows`", "select word"],
+			[keyCells("tui.input.copy"), "copy"],
+			[keyCells("app.message.copy"), "cut"],
+			[keyCells("app.clipboard.pasteImage"), "paste"],
+			[keyCells("tui.editor.yank"), "yank"],
+			["`esc`", "clear selection"],
+		]),
+		section("This extension", [["`alt+k`", "delete line"]]),
+	].join("\n\n");
+}
+
 // ── Editor ──────────────────────────────────────────────────────────────
 
 export interface EditorHooks {
@@ -199,6 +243,12 @@ export class HintEditor extends CustomEditor {
 		const select = selectionKey(data);
 		if (select) {
 			this.extendSelection(select);
+			return;
+		}
+
+		// Delete the current line, or the whole lines a selection spans.
+		if (matchesKey(data, "alt+k")) {
+			this.deleteLine();
 			return;
 		}
 
@@ -378,6 +428,35 @@ export class HintEditor extends CustomEditor {
 		this.tui.requestRender();
 	}
 
+	/**
+	 * Deletes the current line, or every line a selection spans, as a single undo
+	 * step. The removed text lands on the kill ring so ctrl+y can restore it.
+	 */
+	private deleteLine(): void {
+		const internals = internalsOf(this);
+		const document = this.documentState();
+		if (!internals || !document) {
+			this.clearSelection();
+			return;
+		}
+		const { firstLine, lastLine } = lineRangeForDeletion(internals.state.lines, this.currentRange(), document.cursor);
+		internals.cancelAutocomplete?.();
+		internals.exitHistoryBrowsing?.();
+		internals.pushUndoSnapshot?.();
+		const removed = internals.state.lines.slice(firstLine, lastLine + 1).join("\n");
+		const deletion = deleteLinesFromLines(internals.state.lines, firstLine, lastLine);
+		internals.state.lines = deletion.lines;
+		internals.state.cursorLine = deletion.cursor.line;
+		if (internals.setCursorCol) internals.setCursorCol(deletion.cursor.col);
+		else internals.state.cursorCol = deletion.cursor.col;
+		if (removed && internals.killRing) internals.killRing.push(removed, { prepend: false, accumulate: false });
+		internals.lastAction = null;
+		this.clearSelection(false);
+		internals.onChange?.(this.getText());
+		this.invalidate();
+		this.tui.requestRender();
+	}
+
 	private isNewLineInput(data: string): boolean {
 		if (this.keys.matches(data, "tui.input.newLine")) return true;
 		if (data === "\n" || data === "\x1b\r" || data === "\x1b[13;2~") return true;
@@ -470,18 +549,41 @@ export class HintEditor extends CustomEditor {
 	}
 }
 
+interface EditorHintEntry {
+	markdown: string;
+}
+
 export default function editorhintMini(pi: ExtensionAPI) {
+	/** The live keybindings the editor was created with, so /editorhint shows the same keys as the legend. */
+	let liveKeybindings: KeybindingsManager | null = null;
+
 	pi.on("session_start", (_event, ctx) => {
 		const ui = ctx.ui;
 		ui.setEditorComponent(
-			(tui, theme, keybindings) =>
-				new HintEditor(tui, theme, keybindings, {
+			(tui, theme, keybindings) => {
+				liveKeybindings = keybindings;
+				return new HintEditor(tui, theme, keybindings, {
 					theme: () => ui.theme,
 					notify: (message, type) => ui.notify(message, type),
 					copy: (text) => copyToClipboard(text),
-				}),
+				});
+			},
 		);
 	});
+
+	pi.registerEntryRenderer<EditorHintEntry>("editorhint", (entry) => {
+		const data = entry.data;
+		if (!data || typeof data.markdown !== "string") return undefined;
+		return new Markdown(data.markdown, 1, 1, getMarkdownTheme());
+	});
+
+	pi.registerCommand("editorhint", {
+		description: "Show the editor, selection and delete-line keybindings",
+		handler: async () => {
+			pi.appendEntry<EditorHintEntry>("editorhint", { markdown: buildEditorHintMarkdown(liveKeybindings) });
+		},
+	});
+
 	pi.on("session_shutdown", (_event, ctx) => {
 		ctx.ui.setEditorComponent(undefined);
 	});

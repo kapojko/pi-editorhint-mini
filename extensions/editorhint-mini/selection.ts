@@ -95,6 +95,50 @@ export function deleteRangeFromLines(lines: readonly string[], range: Range): De
 	return { lines: next, cursor };
 }
 
+/**
+ * The whole lines a delete-line action removes.
+ *
+ * With a selection: every line the range touches. A range that ends at column 0
+ * of a later line never entered that line, so it is left out. Without one: the
+ * line the caret is on. Both ends are clamped to real lines.
+ */
+export function lineRangeForDeletion(
+	lines: readonly string[],
+	range: Range | null,
+	cursor: Pos,
+): { firstLine: number; lastLine: number } {
+	const count = lines.length;
+	const clamp = (line: number) => Math.max(0, Math.min(line, count - 1));
+	if (range && !rangeIsEmpty(range)) {
+		const firstLine = clamp(range.start.line);
+		let lastLine = clamp(range.end.line);
+		if (range.end.col === 0 && lastLine > firstLine) lastLine -= 1;
+		return { firstLine, lastLine: Math.max(firstLine, lastLine) };
+	}
+	const line = clamp(cursor.line);
+	return { firstLine: line, lastLine: line };
+}
+
+/**
+ * Removes the inclusive line block [firstLine, lastLine] from a copy of the
+ * lines; the input array is never mutated. Always leaves at least one line.
+ * The caret goes to the start of the line that took the block's place, or to
+ * the end of the final line when the block included it (vim `dd` behaviour).
+ */
+export function deleteLinesFromLines(
+	lines: readonly string[],
+	firstLine: number,
+	lastLine: number,
+): Deletion {
+	const next = [...lines.slice(0, firstLine), ...lines.slice(lastLine + 1)];
+	if (next.length === 0) next.push("");
+	const cursor: Pos =
+		firstLine < next.length
+			? { line: firstLine, col: 0 }
+			: { line: next.length - 1, col: (next[next.length - 1] ?? "").length };
+	return { lines: next, cursor };
+}
+
 /** Code points the range covers; every line break counts as one. */
 export function rangeCharCount(lines: readonly string[], range: Range): number {
 	if (rangeIsEmpty(range)) return 0;

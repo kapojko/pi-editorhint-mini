@@ -6,8 +6,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
 	cursorCell,
+	deleteLinesFromLines,
 	deleteRangeFromLines,
 	highlightSpans,
+	lineRangeForDeletion,
 	normalizeRange,
 	rangeCharCount,
 	rangeIsEmpty,
@@ -214,6 +216,57 @@ test("deleteRangeFromLines: an empty range leaves the text alone", () => {
 		lines: ["abc"],
 		cursor: pos(0, 1),
 	});
+});
+
+test("lineRangeForDeletion: no selection uses the caret line", () => {
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c"], null, pos(1, 2)), { firstLine: 1, lastLine: 1 });
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c"], null, pos(0, 0)), { firstLine: 0, lastLine: 0 });
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c"], null, pos(2, 1)), { firstLine: 2, lastLine: 2 });
+});
+
+test("lineRangeForDeletion: a selection spans every line it touches", () => {
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c"], { start: pos(1, 1), end: pos(1, 3) }, pos(1, 3)), {
+		firstLine: 1,
+		lastLine: 1,
+	});
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c", "d"], { start: pos(1, 2), end: pos(3, 1) }, pos(3, 1)), {
+		firstLine: 1,
+		lastLine: 3,
+	});
+	// Ends at column 0 of a later line: that line was never entered, so it stays.
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c", "d"], { start: pos(1, 2), end: pos(2, 0) }, pos(2, 0)), {
+		firstLine: 1,
+		lastLine: 1,
+	});
+});
+
+test("lineRangeForDeletion: an empty range falls back to the caret line", () => {
+	assert.deepEqual(lineRangeForDeletion(["a", "b", "c"], { start: pos(2, 1), end: pos(2, 1) }, pos(2, 1)), {
+		firstLine: 2,
+		lastLine: 2,
+	});
+});
+
+test("deleteLinesFromLines: removes the block and moves the caret", () => {
+	// Middle line: the caret goes to the start of the line that took its place.
+	assert.deepEqual(deleteLinesFromLines(["a", "b", "c"], 1, 1), { lines: ["a", "c"], cursor: pos(1, 0) });
+	// First line.
+	assert.deepEqual(deleteLinesFromLines(["a", "b", "c"], 0, 0), { lines: ["b", "c"], cursor: pos(0, 0) });
+	// Last line: the caret goes to the end of the new last line (vim dd).
+	assert.deepEqual(deleteLinesFromLines(["a", "b", "c"], 2, 2), { lines: ["a", "b"], cursor: pos(1, 1) });
+	// A multi-line block.
+	assert.deepEqual(deleteLinesFromLines(["a", "b", "c", "d"], 1, 2), { lines: ["a", "d"], cursor: pos(1, 0) });
+});
+
+test("deleteLinesFromLines: always leaves at least one line", () => {
+	assert.deepEqual(deleteLinesFromLines(["a"], 0, 0), { lines: [""], cursor: pos(0, 0) });
+	assert.deepEqual(deleteLinesFromLines(["a", "b", "c"], 0, 2), { lines: [""], cursor: pos(0, 0) });
+});
+
+test("deleteLinesFromLines: does not mutate the input", () => {
+	const lines = ["a", "b", "c"];
+	deleteLinesFromLines(lines, 1, 1);
+	assert.deepEqual(lines, ["a", "b", "c"]);
 });
 
 test("highlightSpans: empty selection paints nothing", () => {
