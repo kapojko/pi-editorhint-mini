@@ -1,12 +1,16 @@
 /**
  * pi-editorhint-mini — two editor affordances for the pi coding agent:
  *
- *   legend     two grey rows under the prompt editor listing the keys that are
- *              actually configured, laid out as a grid whose columns come from
- *              the terminal width (read from the live KeybindingsManager, so
- *              keybindings.json shows through). Row 2 swaps for the selection
- *              and autocomplete keys while either is active. Columns that do not
- *              fit are dropped from the right; nothing wraps.
+ *   legend     one or two grey rows under the prompt editor listing the keys
+ *              that are actually configured, read from the live
+ *              KeybindingsManager (so keybindings.json shows through) and
+ *              spread over equal-width slots of the render width: a single
+ *              line when every cell fits, two rows otherwise. Row 2 swaps for
+ *              the selection and autocomplete keys while either is active.
+ *              Placement is recomputed from the render width on every frame,
+ *              so resizing or splitting the terminal re-lays it out; nothing
+ *              wraps, and cells that cannot show whole fall back to the
+ *              column-dropping table.
  *   selection  shift+arrows (and shift+ctrl+arrows for whole words) select text
  *              and behave like a real editor selection: typing replaces it,
  *              backspace/delete removes it, ctrl+c copies, ctrl+x cuts, ctrl+v
@@ -28,7 +32,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { decodePrintableKey, matchesKey, sliceByColumn, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 import { ctrlArrow, plainArrow, preferredKey, selectionKey, type SelectionKey } from "./keys.ts";
-import { renderLegendGrid, type Hint, type LegendRow, type LegendStyle } from "./legend.ts";
+import { renderLegendResponsive, type Hint, type LegendRow, type LegendStyle } from "./legend.ts";
 import {
 	cursorCell,
 	deleteRangeFromLines,
@@ -445,13 +449,13 @@ export class HintEditor extends CustomEditor {
 		const key = `${width}|${indentWidth}|${mode}`;
 		if (this.legendCache?.key === key) return this.legendCache.lines;
 		const second = mode === "sel" ? ROW_SELECTION : mode === "auto" ? ROW_AUTOCOMPLETE : ROW_ACTIONS;
-		const grid = renderLegendGrid(
+		const layout = renderLegendResponsive(
 			[ROW_EDITING, second].map((cells) => resolveRow(cells, this.keys)),
 			Math.max(0, width - indentWidth * 2),
 			style,
 		);
 		const indent = " ".repeat(indentWidth);
-		const lines = grid.map((line) => (line ? `${indent}${line}` : ""));
+		const lines = layout.map((line) => (line ? `${indent}${line}` : ""));
 		this.legendCache = { key, lines };
 		return lines;
 	}

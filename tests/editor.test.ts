@@ -243,28 +243,32 @@ test("undo and setText from outside cancel the selection", () => {
 	assert.equal(highlighted(f.render()), false);
 });
 
-test("the legend is a 3-column grid, seeded from the live keybindings", () => {
+test("the legend spreads over equal-width slots, seeded from the live keybindings", () => {
 	const f = createEditor("");
 	const lines = f.render(120).map(strip);
 	const legend = lines.slice(-2);
+	// 120 columns, indent 1: slots are floor((118 - 2*3) / 3) = 37 wide, so the
+	// padding after a cell is (37 - cell width) + 3 slot gap.
 	assert.deepEqual(legend, [
-		" ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
-		" ctrl+j newline              ctrl+g editor           ctrl+l model  shift+tab thinking",
+		" ctrl+left/ctrl+right word" + " ".repeat(15) + "ctrl+w/alt+d del word" + " ".repeat(19) + "ctrl+u/ctrl+k del line",
+		" ctrl+j newline" + " ".repeat(26) + "ctrl+g editor" + " ".repeat(27) + "ctrl+l model  shift+tab thinking",
 	]);
 	// the legend never carries the selection background
 	for (const line of legend) assert.equal(line.includes("\x1b["), false);
 });
 
-test("the legend drops columns when the terminal is narrow and swaps row 2 for the selection", () => {
+test("the legend drops to the column table when narrow and swaps row 2 for the selection", () => {
 	const f = createEditor("hello");
+	// 44 columns leave a slot of 12, smaller than every cell, so the
+	// column-dropping table takes over and keeps what fits.
 	const narrow = f.render(44).map(strip).slice(-2);
 	assert.deepEqual(narrow, [" ctrl+left/ctrl+right word", " ctrl+j newline"]);
 
 	f.press(SHIFT_LEFT);
 	const selecting = f.render(120).map(strip).slice(-2);
 	assert.deepEqual(selecting, [
-		" ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line",
-		" ctrl+c copy                 ctrl+x cut              ctrl+v paste",
+		" ctrl+left/ctrl+right word" + " ".repeat(15) + "ctrl+w/alt+d del word" + " ".repeat(19) + "ctrl+u/ctrl+k del line",
+		" ctrl+c copy" + " ".repeat(29) + "ctrl+x cut" + " ".repeat(30) + "ctrl+v paste",
 	]);
 });
 

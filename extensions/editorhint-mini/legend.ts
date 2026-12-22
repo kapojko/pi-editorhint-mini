@@ -1,11 +1,17 @@
 /**
- * The key legend grid: rows of cells, each cell one or more `keys label` hints,
- * laid out as a table whose column widths come from the widest cell in that
- * column across all rows. Columns that do not fit the terminal width are
- * dropped from the right, so the legend never wraps and never overflows.
+ * The key legend: rows of cells, each cell one or more `keys label` hints.
+ * Two layouts are offered:
  *
- * Widths are measured in terminal columns, never in string length, so wide
- * characters and emoji cannot push a row past the editor.
+ * - `renderLegendResponsive()` spreads the cells over equal-width slots with
+ *   left-aligned content — a single line when every cell fits one line of
+ *   slots, one line per input row otherwise;
+ * - `renderLegendGrid()` keeps a fixed column table whose column widths come
+ *   from the widest cell in that column across all rows, dropping columns
+ *   that do not fit from the right.
+ *
+ * Both never wrap and never overflow. Widths are measured in terminal
+ * columns, never in string length, so wide characters and emoji cannot push
+ * a row past the editor.
  */
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -26,6 +32,8 @@ export type LegendRow = readonly LegendCell[];
 
 /** Space between two columns. */
 const GAP = "   ";
+/** Columns kept free between two adjacent slots of the responsive layout. */
+const SLOT_GAP = visibleWidth(GAP);
 /** Space between two hints that share one cell. */
 const INNER_GAP = "  ";
 
@@ -106,4 +114,68 @@ export function renderLegendGrid(rows: readonly LegendRow[], width: number, styl
 		}
 		return line.replace(/ +$/, "");
 	});
+}
+
+/** Width of one equal slot when `count` slots share `width`, keeping `SLOT_GAP` free between them. */
+function slotWidth(width: number, count: number): number {
+	if (count <= 0) return 0;
+	return Math.floor((width - (count - 1) * SLOT_GAP) / count);
+}
+
+/**
+ * Renders measured cells left-aligned inside equal-width slots. The caller
+ * must only pass cells that fit: `cell.width <= slot` for every cell, which
+ * is what the fit checks in `renderLegendResponsive()` guarantee.
+ */
+function placeCells(cells: readonly CellLine[], slot: number): string {
+	let line = "";
+	for (const [index, cell] of cells.entries()) {
+		if (index > 0) line += " ".repeat(SLOT_GAP);
+		line += cell.styled + " ".repeat(slot - cell.width);
+	}
+	return line.replace(/ +$/, "");
+}
+
+/**
+ * Lays the rows out for a given width, spreading the cells over equal-width
+ * slots with left-aligned content:
+ *
+ * - when every cell fits a single line of slots — the widest cell fits
+ *   `slotWidth(width, count)` columns — the whole legend is one line;
+ * - otherwise, when every cell still fits its row's slot, one line per input
+ *   row. Rows with the same cell count share slot widths, so their columns
+ *   line up.
+ *
+ * Adjacent slots keep `SLOT_GAP` columns free, so cells are never closer than
+ * that and no line exceeds `width`. When even one cell would not fit its slot
+ * whole, the column-dropping table of `renderLegendGrid()` takes over instead
+ * of truncating.
+ *
+ * A pure function of (rows, width, style): recompute it on every render and a
+ * terminal resize re-lays the legend out instead of keeping a stale one.
+ */
+export function renderLegendResponsive(rows: readonly LegendRow[], width: number, style: LegendStyle): string[] {
+	if (rows.length === 0) return [];
+	if (width <= 0) return rows.map(() => "");
+	const measured = rows.map((row) => row.map((cell) => measureCell(cell, style)));
+
+	// One line: every cell in reading order, when the widest fits its slot.
+	const single = measured.flat();
+	const singleSlot = slotWidth(width, single.length);
+	if (singleSlot > 0 && single.every((cell) => cell.width <= singleSlot)) {
+		return [placeCells(single, singleSlot)];
+	}
+
+	// One line per input row, cells in equal slots.
+	const rowSlots = measured.map((row) => slotWidth(width, row.length));
+	const rowsFit = measured.every((row, index) => {
+		const slot = rowSlots[index] ?? 0;
+		return row.every((cell) => cell.width <= slot);
+	});
+	if (rowsFit) {
+		return measured.map((row, index) => placeCells(row, rowSlots[index] ?? 0));
+	}
+
+	// Too narrow for the cells to show whole: the column-dropping table.
+	return renderLegendGrid(rows, width, style);
 }

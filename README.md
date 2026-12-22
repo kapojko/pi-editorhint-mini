@@ -6,10 +6,9 @@ dependencies beyond pi's own packages.
 
 ```
 session_start   replace the prompt editor (CustomEditor) with a wrapper that adds:
-                  legend     two grey rows under the editor, a grid of key/label cells read
-                             from the live KeybindingsManager. Columns are sized to their
-                             widest cell, indented like the editor content, and dropped
-                             from the right when the terminal is too narrow
+                  legend     one or two grey rows under the editor, key/label cells read
+                             from the live KeybindingsManager, spread over equal-width
+                             slots of the render width and re-laid out when it changes
                   selection  shift+arrows (shift+ctrl+arrows for words) select text; typing
                              replaces it, backspace/delete removes it, ctrl+c copies,
                              ctrl+x cuts, ctrl+v pastes over it, ctrl+y yanks it
@@ -18,23 +17,34 @@ session_start   replace the prompt editor (CustomEditor) with a wrapper that add
 ## Legend
 
 ```
-────────────────────────────────────────────────────────────────────────────────────
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  hello world
-────────────────────────────────────────────────────────────────────────────────────
- ctrl+left/ctrl+right word   ctrl+w/alt+d del word   ctrl+u/ctrl+k del line
- ctrl+j newline              ctrl+g editor           ctrl+l model  shift+tab thinking
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ctrl+left/ctrl+right word                         ctrl+w/alt+d del word                             ctrl+u/ctrl+k del line
+ ctrl+j newline                                    ctrl+g editor                                     ctrl+l model  shift+tab thinking
 ```
 
 Row 1 holds the editing keys (word, del word, del line); row 2 holds the app actions
-(newline, editor, and model + thinking together in the last cell). The legend is a grid:
-every column is as wide as its widest cell across both rows, so labels and keys line up
-vertically. Keys are painted with `dim` and labels with `muted`, the same pair pi's own
-`keyHint()` uses.
+(newline, editor, and model + thinking together in the last cell). The cells are spread
+over **equal-width slots** across the render width, content left-aligned in each slot and
+at least three columns apart: when all six cells fit a single line of slots the legend is
+one line, otherwise two (3×2), and rows with the same cell count share slot widths so
+their columns line up. With the default bindings above, a single line needs a terminal of
+about 209 columns; the example above is a 150-column terminal. At 209 columns and wider,
+the same six cells as one line:
 
-The rows are indented by **one column at least**, and by the editor's `paddingX` (pi's
-`editorPaddingX` setting, 0 by default) when that is larger, so the legend never touches the
-`────` border and still follows the prompt text when that setting is raised. The grid is
-left-aligned and only as wide as its cells need; it is never stretched or centered.
+```
+ ctrl+left/ctrl+right word          ctrl+w/alt+d del word              ctrl+u/ctrl+k del line             ctrl+j newline                     ctrl+g editor                      ctrl+l model  shift+tab thinking
+```
+
+Keys are painted with `dim` and labels with `muted`, the same pair pi's own `keyHint()`
+uses.
+
+The legend is indented by **one column at least**, and by the editor's `paddingX` (pi's
+`editorPaddingX` setting, 0 by default) when that is larger, so it never touches the
+`────` border and still follows the prompt text when that setting is raised. The layout is
+a pure function of the render width, recomputed on every frame: splitting or resizing the
+terminal re-lays the legend out instead of keeping the placement from startup.
 
 Keys come from your own `keybindings.json` through the editor's `KeybindingsManager`, so a
 remapped action shows its new key. For actions with several configured keys the legend
@@ -65,8 +75,9 @@ hiding the hint.
 The autocomplete popup owns its keys, so an open popup clears a selection and shows its own
 row 2.
 
-Rows never wrap. Columns that do not fit the width are dropped from the right; a single cell
-wider than the whole row is truncated instead of overflowing.
+Rows never wrap. When the terminal is too narrow for the cells to show whole in their
+slots, the legend falls back to a column table sized to the widest cell, dropping columns
+that do not fit from the right and truncating an oversized cell instead of overflowing.
 
 ## Selection
 

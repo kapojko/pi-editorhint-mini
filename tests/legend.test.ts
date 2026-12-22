@@ -5,7 +5,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { formatKeys, renderLegendGrid, type LegendRow, type LegendStyle } from "../extensions/editorhint-mini/legend.ts";
+import {
+	formatKeys,
+	renderLegendGrid,
+	renderLegendResponsive,
+	type LegendRow,
+	type LegendStyle,
+} from "../extensions/editorhint-mini/legend.ts";
 
 const PLAIN: LegendStyle = { key: (text) => text, label: (text) => text };
 const strip = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
@@ -102,4 +108,57 @@ test("renderLegendGrid: zero width yields empty rows", () => {
 
 test("renderLegendGrid: no rows yields no lines", () => {
 	assert.deepEqual(renderLegendGrid([], 40, PLAIN), []);
+});
+
+// Cell widths of GRID, the widest first: 32 (model+thinking), 25 (word),
+// 22 (del line), 21 (del word), 14 (newline), 13 (editor).
+
+test("renderLegendResponsive: one line when every cell fits a slot, spread over equal slots", () => {
+	// Six cells, the widest 32 columns: one line of six slots needs 6*32 + 5*3 = 207 columns.
+	const lines = renderLegendResponsive(GRID, 207, PLAIN);
+	assert.equal(lines.length, 1);
+	const line = lines[0]!;
+	// Slots start every 32 + 3 columns and the content is left-aligned inside its slot.
+	assert.equal(line.indexOf("ctrl+left/ctrl+right word"), 0);
+	assert.equal(line.indexOf("ctrl+w/alt+d del word"), 35);
+	assert.equal(line.indexOf("ctrl+u/ctrl+k del line"), 70);
+	assert.equal(line.indexOf("ctrl+j newline"), 105);
+	assert.equal(line.indexOf("ctrl+g editor"), 140);
+	assert.equal(line.indexOf("ctrl+l model  shift+tab thinking"), 175);
+	assert.ok(visibleWidth(line) <= 207);
+});
+
+test("renderLegendResponsive: one column short of a single line falls back to the 3x2 grid", () => {
+	const lines = renderLegendResponsive(GRID, 206, PLAIN);
+	assert.equal(lines.length, 2);
+	// Slots are floor((206 - 2*3) / 3) = 66 wide, so columns start every 69 columns.
+	assert.equal(lines[0]!.indexOf("ctrl+w/alt+d del word"), 69);
+	assert.equal(lines[1]!.indexOf("ctrl+g editor"), 69, "columns line up across rows");
+	assert.equal(lines[0]!.indexOf("ctrl+u/ctrl+k del line"), 138);
+	assert.equal(lines[1]!.indexOf("ctrl+l model  shift+tab thinking"), 138);
+	for (const line of lines) assert.ok(visibleWidth(line) <= 206);
+});
+
+test("renderLegendResponsive: cells that cannot show whole drop to the column table", () => {
+	// At 44 columns a slot is only 12 wide, smaller than every cell.
+	const lines = renderLegendResponsive(GRID, 44, PLAIN);
+	assert.deepEqual(lines, ["ctrl+left/ctrl+right word", "ctrl+j newline"]);
+});
+
+test("renderLegendResponsive: the layout follows the width, it is not latched", () => {
+	const wide = renderLegendResponsive(GRID, 207, PLAIN);
+	const mid = renderLegendResponsive(GRID, 150, PLAIN);
+	assert.equal(wide.length, 1);
+	assert.equal(mid.length, 2);
+	// 150 columns: slots are floor((150 - 2*3) / 3) = 48 wide, columns start every 51 columns.
+	assert.equal(mid[0]!.indexOf("ctrl+w/alt+d del word"), 51);
+	assert.equal(mid[1]!.indexOf("ctrl+g editor"), 51);
+	// Pure function: the same width always yields the same output.
+	assert.deepEqual(renderLegendResponsive(GRID, 207, PLAIN), wide);
+	assert.deepEqual(renderLegendResponsive(GRID, 150, PLAIN), mid);
+});
+
+test("renderLegendResponsive: zero width yields empty rows, no rows yields no lines", () => {
+	assert.deepEqual(renderLegendResponsive(GRID, 0, PLAIN), ["", ""]);
+	assert.deepEqual(renderLegendResponsive([], 40, PLAIN), []);
 });
