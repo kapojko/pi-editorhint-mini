@@ -11,9 +11,9 @@
  *          whole words) select text and behave like a real editor selection:
  *          typing replaces it, backspace/delete removes it, ctrl+c copies,
  *          ctrl+x cuts, ctrl+v pastes over it and ctrl+y yanks it.
- *   keys   (config-keys, default on)   the custom keybindings, currently
- *          alt+k delete line (the current line, or the whole lines a
- *          selection spans).
+ *   keys   (config-keys, default on)   the custom keybindings: alt+k delete
+ *          line (the current line, or the whole lines a selection spans)
+ *          and alt+u unfold all `[paste #N …]` paste markers.
  *
  * Commands:
  *

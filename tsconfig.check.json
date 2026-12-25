@@ -17,6 +17,7 @@
 		"extensions/editorhint-mini/keys.ts",
 		"extensions/editorhint-mini/legend.ts",
 		"extensions/editorhint-mini/selection.ts",
+		"extensions/editorhint-mini/unfold.ts",
 		"tests/config.test.ts",
 		"tests/keys.test.ts",
 		"tests/legend.test.ts",

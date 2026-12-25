@@ -1,7 +1,7 @@
 # pi-editorhint-mini
 
 Three editor affordances for the [pi coding agent](https://pi.dev): a key legend under the
-prompt editor, a real shift+arrow text selection, and an `alt+k` delete-line keybinding —
+prompt editor, a real shift+arrow text selection, and `alt+k` delete-line / `alt+u` unfold-paste keybindings —
 each behind a config switch, toggled with `/editorhint config-hints|config-copy|config-keys`.
 
 ```
@@ -13,7 +13,9 @@ session_start   replace the prompt editor (CustomEditor) with a wrapper that add
                              replaces it, backspace/delete removes it, ctrl+c copies,
                              ctrl+x cuts, ctrl+v pastes over it, ctrl+y yanks it
                   keys       alt+k deletes the current line, or the whole lines a
-                             selection spans (one undo step, kill-ring aware)
+                             selection spans (one undo step, kill-ring aware);
+                             alt+u unfolds every `[paste #N …]` marker pi-tui
+                             collapsed for a large bracketed paste (one undo step)
 ```
 
 ## Config
@@ -22,7 +24,7 @@ session_start   replace the prompt editor (CustomEditor) with a wrapper that add
 |---|---|---|---|
 | hints | `/editorhint config-hints` | on | the key legend under the editor (all rows, including the selection/autocomplete row swaps) |
 | copy | `/editorhint config-copy` | on | shift+arrow selection and the copy/cut/paste-over actions on it |
-| keys | `/editorhint config-keys` | on | the custom keybindings, currently `alt+k` delete line |
+| keys | `/editorhint config-keys` | on | the custom keybindings: `alt+k` delete line, `alt+u` unfold paste markers |
 
 - `/editorhint` (no argument) appends the key card; `/editorhint config-*` autocompletes
   and then opens an **on/off selection menu** — values are never typed by hand.

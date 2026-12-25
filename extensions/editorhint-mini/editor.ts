@@ -5,7 +5,8 @@
  *   hints  (config-hints)  the legend rows rendered under the editor
  *   copy   (config-copy)   shift+arrow selection and the copy/cut/paste-over
  *                          actions on it
- *   keys   (config-keys)   the custom keybindings, currently alt+k delete line
+ *   keys   (config-keys)   the custom keybindings: alt+k delete line, and
+ *                          alt+u unfold all `[paste #N …]` markers
  *
  * The config is read live through the hooks, so /editorhint config-* changes
  * apply to the running session without a restart.
@@ -36,6 +37,7 @@ import {
 	type VisualLine,
 } from "./selection.ts";
 import { copyEnabled, hintsEnabled, keysEnabled, type EditorHintConfig } from "./config.ts";
+import { unfoldPasteMarkers } from "./unfold.ts";
 
 type HueTheme = ExtensionContext["ui"]["theme"];
 type KeybindingId = Parameters<KeybindingsManager["getKeys"]>[0];
@@ -59,6 +61,9 @@ interface EditorInternals {
 	scrollOffset: number;
 	renderedVisibleLineCount: number;
 	lastAction?: string | null;
+	/** pi-tui's paste buffers: id -> full pasted text behind a `[paste #N …]` marker. */
+	pastes?: Map<number, string>;
+	pasteCounter?: number;
 	killRing?: { push(text: string, opts?: { prepend?: boolean; accumulate?: boolean }): void };
 	onChange?: (text: string) => void;
 	buildVisualLineMap(width: number): VisualLine[];
@@ -206,6 +211,14 @@ export class HintEditor extends CustomEditor {
 			return;
 		}
 
+		// Unfold every `[paste #N …]` marker in the draft. Handled here, not
+		// as a /editorhint subcommand: a slash command is dispatched on submit,
+		// when submitValue() has already cleared the state and pastes.
+		if (keysEnabled(this.hooks.config()) && matchesKey(data, "alt+u")) {
+			this.unfoldAllPastes();
+			return;
+		}
+
 		if (this.anchor === null) {
 			super.handleInput(data);
 			return;
@@ -251,6 +264,49 @@ export class HintEditor extends CustomEditor {
 		}
 		this.clearSelection();
 		super.handleInput(data);
+	}
+
+	/**
+	 * Replace every `[paste #N …]` marker with the full text pi-tui stored
+	 * behind it, as one undo step (undo restores the markers and the buffers,
+	 * since pushUndoSnapshot clones the pastes map). Returns how many markers
+	 * were unfolded; 0 when there is nothing to unfold or the internals are
+	 * unavailable, in which case the draft is left untouched.
+	 */
+	unfoldAllPastes(): number {
+		const internals = internalsOf(this);
+		if (!internals || !internals.pastes || internals.pastes.size === 0) {
+			this.hooks.notify("editorhint-mini: no paste buffers to unfold", "info");
+			return 0;
+		}
+		const result = unfoldPasteMarkers(internals.state.lines, internals.pastes, {
+			line: internals.state.cursorLine,
+			col: internals.state.cursorCol,
+		});
+		if (result.unfolded === 0) {
+			this.hooks.notify("editorhint-mini: no paste buffers to unfold", "info");
+			return 0;
+		}
+		this.clearSelection(false);
+		internals.cancelAutocomplete?.();
+		internals.exitHistoryBrowsing?.();
+		internals.pushUndoSnapshot?.();
+		internals.state.lines = result.lines;
+		internals.state.cursorLine = result.cursor.line;
+		if (internals.setCursorCol) internals.setCursorCol(result.cursor.col);
+		else internals.state.cursorCol = result.cursor.col;
+		for (const id of result.usedIds) internals.pastes.delete(id);
+		if (internals.pastes.size === 0) internals.pasteCounter = 0;
+		else if (typeof internals.pasteCounter === "number") internals.pasteCounter = Math.max(...internals.pastes.keys());
+		internals.lastAction = null;
+		internals.onChange?.(this.getText());
+		this.invalidate();
+		this.tui.requestRender();
+		this.hooks.notify(
+			`editorhint-mini: unfolded ${result.unfolded} paste buffer${result.unfolded === 1 ? "" : "s"}`,
+			"info",
+		);
+		return result.unfolded;
 	}
 
 	/** Clipboard paste from pi arrives here (ctrl+v, paste of file paths, images as markers). */

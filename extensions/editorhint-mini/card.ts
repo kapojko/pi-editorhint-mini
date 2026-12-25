@@ -41,6 +41,9 @@ export function buildEditorHintMarkdown(keybindings: KeybindingsManager | null):
 			[keyCells("tui.editor.yank"), "yank"],
 			["`esc`", "clear selection"],
 		]),
-		section("This extension", [["`alt+k`", "delete line"]]),
+		section("This extension", [
+			["`alt+k`", "delete line"],
+			["`alt+u`", "unfold paste markers"],
+		]),
 	].join("\n\n");
 }

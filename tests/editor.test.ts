@@ -344,6 +344,41 @@ test("config-keys off: alt+k changes nothing", () => {
 	assert.equal(f.text(), "one\ntwo\nthree");
 });
 
+// ── alt+u unfold paste markers ──────────────────────────────────────────
+
+const bracketedPaste = (...lines: string[]) => `\x1b[200~${lines.join("\n")}\x1b[201~`;
+const elevenLines = Array.from({ length: 11 }, (_, i) => `line ${i + 1}`);
+
+test("alt+u unfolds every paste marker in one undo step", () => {
+	const f = createEditor();
+	f.press(bracketedPaste(...elevenLines), bracketedPaste(...elevenLines));
+	assert.equal(f.text(), "[paste #1 +11 lines][paste #2 +11 lines]");
+	f.press("\x1bu");
+	assert.equal(f.text(), `${elevenLines.join("\n")}${elevenLines.join("\n")}`);
+	// Adjacent markers merge the boundary lines ("line 11" + "line 1"), so
+	// 21 lines in total and the caret ends on the last one.
+	assert.deepEqual(f.cursor(), { line: 20, col: 7 }, "cursor stays at the end of the last pasted line");
+	assert.ok(f.notes.some((n) => n.includes("unfolded 2 paste buffers")), f.notes.join(" | "));
+	// one undo restores both markers (and their buffers)
+	(f.editor as unknown as { undo(): void }).undo();
+	assert.equal(f.text(), "[paste #1 +11 lines][paste #2 +11 lines]");
+	assert.equal(f.editor.getExpandedText(), `${elevenLines.join("\n")}${elevenLines.join("\n")}`);
+});
+
+test("alt+u with no paste buffers changes nothing", () => {
+	const f = createEditor("hello");
+	f.press("\x1bu");
+	assert.equal(f.text(), "hello");
+	assert.deepEqual(f.notes, ["editorhint-mini: no paste buffers to unfold"]);
+});
+
+test("config-keys off: alt+u leaves paste markers collapsed", () => {
+	const f = createEditor("", { keys: false });
+	f.press(bracketedPaste(...elevenLines));
+	f.press("\x1bu");
+	assert.equal(f.text(), "[paste #1 +11 lines]");
+});
+
 test("config-keys on: alt+k deletes the current line, and the whole selection span", () => {
 	const single = createEditor("one\ntwo\nthree");
 	single.press("\x1bk");
