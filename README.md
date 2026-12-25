@@ -1,8 +1,8 @@
 # pi-editorhint-mini
 
-Two editor affordances for the [pi coding agent](https://pi.dev): a key legend under the
-prompt editor and a real shift+arrow text selection. No configuration, no commands, no
-dependencies beyond pi's own packages.
+Three editor affordances for the [pi coding agent](https://pi.dev): a key legend under the
+prompt editor, a real shift+arrow text selection, and an `alt+k` delete-line keybinding —
+each behind a config switch, toggled with `/editorhint config-hints|config-copy|config-keys`.
 
 ```
 session_start   replace the prompt editor (CustomEditor) with a wrapper that adds:
@@ -12,7 +12,26 @@ session_start   replace the prompt editor (CustomEditor) with a wrapper that add
                   selection  shift+arrows (shift+ctrl+arrows for words) select text; typing
                              replaces it, backspace/delete removes it, ctrl+c copies,
                              ctrl+x cuts, ctrl+v pastes over it, ctrl+y yanks it
+                  keys       alt+k deletes the current line, or the whole lines a
+                             selection spans (one undo step, kill-ring aware)
 ```
+
+## Config
+
+| switch | command | default | what it controls |
+|---|---|---|---|
+| hints | `/editorhint config-hints` | on | the key legend under the editor (all rows, including the selection/autocomplete row swaps) |
+| copy | `/editorhint config-copy` | on | shift+arrow selection and the copy/cut/paste-over actions on it |
+| keys | `/editorhint config-keys` | on | the custom keybindings, currently `alt+k` delete line |
+
+- `/editorhint` (no argument) appends the key card; `/editorhint config-*` autocompletes
+  and then opens an **on/off selection menu** — values are never typed by hand.
+- The config lives in `~/.pi/agent/editorhint-mini.json`. The file is **never scaffolded**:
+  only keys you change are written, so an unset key always follows the default and a future
+  default change applies to every install without pinning.
+- Changes apply to the **running session immediately** — the editor reads the config live on
+  every keypress and frame, so turning a feature off drops what it owns (an active selection
+  clears, the legend disappears) without a restart.
 
 ## Legend
 
@@ -139,3 +158,9 @@ npm install
 npm run check     # tsc --noEmit (extension + tests)
 npm test          # node --test tests/*.test.ts
 ```
+
+Source layout: `config.ts` (config resolution and the no-scaffold file policy),
+`editor.ts` (the `HintEditor` class: selection, delete line, legend rendering),
+`card.ts` (the `/editorhint` markdown card), `index.ts` (wiring: session hook, command,
+autocomplete, menus), plus `keys.ts` (key-name preference and shift+arrow recognition),
+`legend.ts` (the responsive legend layout) and `selection.ts` (pure range math).

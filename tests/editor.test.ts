@@ -1,6 +1,6 @@
 /**
  * Behaviour tests: selection editing and the legend grid, driven through the
- * real pi-tui Editor with a fake TUI (extensions/editorhint-mini/index.ts).
+ * real pi-tui Editor with a fake TUI (extensions/editorhint-mini/editor.ts).
  * Run: npm test
  */
 import test from "node:test";
@@ -14,7 +14,8 @@ import {
 	type KeybindingDefinitions,
 	type TUI,
 } from "@earendil-works/pi-tui";
-import { HintEditor } from "../extensions/editorhint-mini/index.ts";
+import { HintEditor } from "../extensions/editorhint-mini/editor.ts";
+import type { EditorHintConfig } from "../extensions/editorhint-mini/config.ts";
 
 /** The app-level bindings this extension reads, with pi 1.10.0 default keys. */
 const APP_BINDINGS: KeybindingDefinitions = {
@@ -53,11 +54,13 @@ interface Fixture {
 	copied: string[];
 	notes: string[];
 	escapes: number;
+	/** The live config the editor reads; mutate it to toggle features mid-session. */
+	config: EditorHintConfig;
 	render(width?: number): string[];
 	press(...chunks: string[]): void;
 }
 
-function createEditor(text = ""): Fixture {
+function createEditor(text = "", initialConfig: EditorHintConfig = {}): Fixture {
 	setKeybindings(testKeybindings);
 	const theme = {
 		fg: (_token: string, value: string) => value,
@@ -69,6 +72,7 @@ function createEditor(text = ""): Fixture {
 	} as unknown as TUI;
 	const copied: string[] = [];
 	const notes: string[] = [];
+	const config: EditorHintConfig = { ...initialConfig };
 	const keybindings = testKeybindings as unknown as ConstructorParameters<typeof HintEditor>[2];
 	const editor = new HintEditor(tui, { borderColor: (value: string) => value } as unknown as EditorTheme, keybindings, {
 		theme: () => theme as never,
@@ -77,6 +81,7 @@ function createEditor(text = ""): Fixture {
 			copied.push(value);
 			return Promise.resolve();
 		},
+		config: () => config,
 	});
 	editor.focused = true;
 	let escapes = 0;
@@ -90,6 +95,7 @@ function createEditor(text = ""): Fixture {
 		cursor: () => editor.getCursor(),
 		copied,
 		notes,
+		config,
 		get escapes() {
 			return escapes;
 		},
@@ -281,4 +287,70 @@ test("the legend is indented by at least one column and follows the editor paddi
 	assert.ok(legend[1]!.startsWith("  ctrl+j newline"), legend[1]!);
 	// even a one-column terminal stays within its width
 	assert.ok(f.render(1).slice(-2).every((line) => visibleWidth(line) <= 1));
+});
+
+// ── config gating (config-hints / config-copy / config-keys) ──────────────
+
+test("config-hints off hides the legend entirely", () => {
+	const f = createEditor("hello", { hints: false });
+	const withHints = createEditor("hello");
+	assert.ok(withHints.render(120).map(strip).some((l) => l.includes("ctrl+left/ctrl+right word")));
+	// no hints rows at all, even while a selection would swap row 2
+	for (const width of [44, 120, 250]) {
+		const lines = f.render(width).map(strip);
+		assert.equal(lines.some((l) => l.includes("ctrl+left/ctrl+right word")), false, `width ${width}`);
+		assert.equal(lines.some((l) => l.includes("ctrl+j newline")), false, `width ${width}`);
+	}
+	// the editor body still renders
+	assert.ok(f.render(120).some((l) => strip(l).includes("hello")));
+	f.press(SHIFT_LEFT, SHIFT_LEFT);
+	assert.equal(f.render(120).map(strip).some((l) => l.includes("ctrl+c copy")), false);
+});
+
+test("config-hints toggles live: the legend returns when turned back on", () => {
+	const f = createEditor("hello", { hints: false });
+	assert.equal(f.render(120).map(strip).some((l) => l.includes("ctrl+j newline")), false);
+	f.config.hints = true;
+	assert.ok(f.render(120).map(strip).some((l) => l.includes("ctrl+j newline")));
+});
+
+test("config-copy off: shift+arrows neither select nor move", () => {
+	const f = createEditor("hello world", { copy: false });
+	f.press(SHIFT_LEFT, SHIFT_LEFT);
+	assert.equal(highlighted(f.render()), false);
+	assert.equal(f.text(), "hello world");
+	// the caret stays put: the keys pass through to pi, which ignores them
+	assert.deepEqual(f.cursor(), { line: 0, col: 11 });
+	f.press("X");
+	assert.equal(f.text(), "hello worldX");
+});
+
+test("config-copy off mid-session clears an active selection", () => {
+	const f = createEditor("hello world");
+	f.press(SHIFT_LEFT, SHIFT_LEFT);
+	assert.ok(highlighted(f.render()));
+	f.config.copy = false;
+	f.render();
+	assert.equal(highlighted(f.render()), false, "the stale highlight is not drawn");
+	assert.equal(f.text(), "hello world");
+	// and a later shift+arrow no longer starts one
+	f.press(SHIFT_LEFT);
+	assert.equal(highlighted(f.render()), false);
+});
+
+test("config-keys off: alt+k changes nothing", () => {
+	const f = createEditor("one\ntwo\nthree", { keys: false });
+	f.press("\x1bk");
+	assert.equal(f.text(), "one\ntwo\nthree");
+});
+
+test("config-keys on: alt+k deletes the current line, and the whole selection span", () => {
+	const single = createEditor("one\ntwo\nthree");
+	single.press("\x1bk");
+	assert.equal(single.text(), "one\ntwo", "the cursor line goes");
+
+	const span = createEditor("one\ntwo\nthree");
+	span.press(SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT, SHIFT_LEFT); // select "three" on the last line
+	span.press("\x1bk");
+	assert.equal(span.text(), "one\ntwo", "every line the selection spans goes");
 });

@@ -11,9 +11,13 @@
 	},
 	"files": [
 		"extensions/editorhint-mini/index.ts",
+		"extensions/editorhint-mini/card.ts",
+		"extensions/editorhint-mini/config.ts",
+		"extensions/editorhint-mini/editor.ts",
 		"extensions/editorhint-mini/keys.ts",
 		"extensions/editorhint-mini/legend.ts",
 		"extensions/editorhint-mini/selection.ts",
+		"tests/config.test.ts",
 		"tests/keys.test.ts",
 		"tests/legend.test.ts",
 		"tests/selection.test.ts",
